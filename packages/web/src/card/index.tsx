@@ -1,4 +1,7 @@
-import { createSignal } from 'solid-js';
+import {
+  createSignal,
+  Show,
+} from 'solid-js';
 import type {
   Accessor,
   JSX,
@@ -7,7 +10,10 @@ import { render } from 'solid-js/web';
 import { setTransport } from '@/api/transport';
 import cardCss from '@/card/card.css?inline';
 import { haTransport } from '@/card/haTransport';
-import type { HassConnection } from '@/card/haTransport';
+import type {
+  HassConnection,
+  HaTransport,
+} from '@/card/haTransport';
 import { Snackbars } from '@/components/ui/Snackbars';
 import { PortalMount } from '@/lib/portal';
 import { TasksPage } from '@/pages/TasksPage';
@@ -61,6 +67,30 @@ const Notice = twc(
   ],
 );
 
+const Frame = twc(
+  'div',
+  ['relative'],
+);
+
+const Waiting = twc(
+  'div',
+  [
+    'absolute',
+    'inset-x-0',
+    'top-0',
+    'z-10',
+    'mx-auto',
+    'mt-2',
+    'w-fit',
+    'rounded-md',
+    'bg-well',
+    'px-3',
+    'py-1',
+    'text-xs',
+    'text-ink',
+  ],
+);
+
 function notice() {
   return (
     <Notice role="status">
@@ -69,25 +99,33 @@ function notice() {
   );
 }
 
-function board(mount: Node) {
+function board(
+  mount: Node,
+  waiting: Accessor<boolean>,
+) {
   return (
-    <PortalMount.Provider value={mount}>
-      <NotificationsProvider>
-        <SessionProvider
-          syncTimezone={false}
-          exchangeHashToken={false}
-        >
-          <Snackbars />
-          <TagsProvider>
-            <TasksProvider>
-              <LiveProvider>
-                <TasksPage display />
-              </LiveProvider>
-            </TasksProvider>
-          </TagsProvider>
-        </SessionProvider>
-      </NotificationsProvider>
-    </PortalMount.Provider>
+    <Frame>
+      <Show when={waiting()}>
+        <Waiting role="status">Waiting for Home Assistant…</Waiting>
+      </Show>
+      <PortalMount.Provider value={mount}>
+        <NotificationsProvider>
+          <SessionProvider
+            syncTimezone={false}
+            exchangeHashToken={false}
+          >
+            <Snackbars />
+            <TagsProvider>
+              <TasksProvider>
+                <LiveProvider>
+                  <TasksPage display />
+                </LiveProvider>
+              </TasksProvider>
+            </TagsProvider>
+          </SessionProvider>
+        </NotificationsProvider>
+      </PortalMount.Provider>
+    </Frame>
   );
 }
 
@@ -98,6 +136,9 @@ class KarottoCard extends HTMLElement {
   private config: CardConfig = {};
   private readonly isDark: Accessor<boolean>;
   private readonly setDark: (dark: boolean) => void;
+  private readonly isWaiting: Accessor<boolean>;
+  private readonly setWaiting: (waiting: boolean) => void;
+  private transport: HaTransport | undefined;
   private mount: HTMLDivElement | undefined;
   private stopTheme: (() => void) | undefined;
   private stopContent: (() => void) | undefined;
@@ -114,6 +155,12 @@ class KarottoCard extends HTMLElement {
     ] = createSignal(false);
     this.isDark = isDark;
     this.setDark = setDark;
+    const [
+      isWaiting,
+      setWaiting,
+    ] = createSignal(false);
+    this.isWaiting = isWaiting;
+    this.setWaiting = setWaiting;
   }
 
   setConfig(config: CardConfig): void {
@@ -152,6 +199,9 @@ class KarottoCard extends HTMLElement {
     this.stopContent = undefined;
     this.stopTheme = undefined;
     this.mount = undefined;
+    this.transport?.stop();
+    this.transport = undefined;
+    this.setWaiting(false);
     waiting.delete(this);
     if (running.delete(this)) {
       const [next] = waiting;
@@ -165,11 +215,16 @@ class KarottoCard extends HTMLElement {
   /** The app's stores share one transport per page, so only one card may run the board at a time. */
   private activate(): void {
     running.add(this);
-    setTransport(haTransport(
+    this.transport = haTransport(
       () => this.connection,
       this.config.config_entry_id,
+      this.setWaiting,
+    );
+    setTransport(this.transport);
+    this.show((mount) => board(
+      mount,
+      this.isWaiting,
     ));
-    this.show(board);
   }
 
   private show(content: (mount: Node) => JSX.Element): void {
